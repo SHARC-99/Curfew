@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: curfew-muj
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOWED_EMAIL_DOMAIN
+        value: "@muj.manipal.edu"
+      - key: CURFEW_OPEN_HOUR
+        value: "19"
+      - key: CURFEW_CLOSE_HOUR
+        value: "4"
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: AUTH_HMAC_SECRET
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
