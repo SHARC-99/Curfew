@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { query, queryOne } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
+import { rateLimitWrites } from '../middleware/rateLimit.js';
 import { CAB_LOCATIONS } from '../../shared/campusConfig.js';
 
 const router = express.Router();
@@ -174,7 +175,7 @@ const createCabSchema = z.object({
   note: z.string().trim().max(160).optional().default(''),
 });
 
-router.post('/', requireAuth, async (req, res, next) => {
+router.post('/', requireAuth, rateLimitWrites(20, 60), async (req, res, next) => {
   try {
     const parsed = createCabSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -217,6 +218,7 @@ router.post('/', requireAuth, async (req, res, next) => {
     );
 
     const created = await queryOne('SELECT * FROM cab_cards WHERE id = $1', [id]);
+    req.app.get('io')?.to('campus:live').emit('cab:updated', { cabId: id });
     res.status(201).json({ cab: formatCabForUser(created, [], req.user.id) });
   } catch (err) {
     next(err);
@@ -232,7 +234,7 @@ const requestSeatSchema = z.object({
   note: z.string().trim().max(120).optional().default(''),
 });
 
-router.post('/:id/request', requireAuth, async (req, res, next) => {
+router.post('/:id/request', requireAuth, rateLimitWrites(20, 60), async (req, res, next) => {
   try {
     const cab = await queryOne('SELECT * FROM cab_cards WHERE id = $1', [req.params.id]);
     if (!cab || cab.status !== 'open') {
@@ -282,6 +284,13 @@ router.post('/:id/request', requireAuth, async (req, res, next) => {
     );
 
     const reqs = await query('SELECT * FROM cab_requests WHERE cab_id = $1', [cab.id]);
+    const io = req.app.get('io');
+    io?.to('campus:live').emit('cab:updated', { cabId: cab.id });
+    io?.to(`user:${cab.creator_id}`).emit('cab:notify', {
+      type: 'request',
+      cabId: cab.id,
+      message: `${d.requesterName} (${d.requesterBlock}) requested ${d.seatsRequested} cab seat(s)!`,
+    });
     res.status(201).json({ cab: formatCabForUser(cab, reqs, req.user.id) });
   } catch (err) {
     next(err);
@@ -330,6 +339,16 @@ router.post('/:id/requests/:reqId/respond', requireAuth, async (req, res, next) 
 
     const updatedCab = await queryOne('SELECT * FROM cab_cards WHERE id = $1', [cab.id]);
     const reqs = await query('SELECT * FROM cab_requests WHERE cab_id = $1', [cab.id]);
+    const io = req.app.get('io');
+    io?.to('campus:live').emit('cab:updated', { cabId: cab.id });
+    io?.to(`user:${requestRow.requester_id}`).emit('cab:notify', {
+      type: action,
+      cabId: cab.id,
+      message:
+        action === 'accept'
+          ? `Your cab seat to ${cab.location_label} was accepted! Contacts unlocked.`
+          : `Your cab request to ${cab.location_label} was declined.`,
+    });
     res.json({ cab: formatCabForUser(updatedCab, reqs, req.user.id) });
   } catch (err) {
     next(err);
@@ -346,6 +365,7 @@ router.post('/:id/close', requireAuth, async (req, res, next) => {
     }
     await query(`UPDATE cab_cards SET status = 'closed', creator_phone = NULL WHERE id = $1`, [cab.id]);
     await query(`UPDATE cab_requests SET requester_phone = NULL WHERE cab_id = $1`, [cab.id]);
+    req.app.get('io')?.to('campus:live').emit('cab:updated', { cabId: cab.id });
     res.json({ ok: true });
   } catch (err) {
     next(err);

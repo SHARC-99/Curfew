@@ -10,6 +10,7 @@ import {
   Hand,
 } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { getSocket } from '../lib/socket.js';
 import { formatDayAndTime, formatShortTime, toLocalDateTimeInput } from '../lib/time.js';
 import ModalSheet from '../components/ModalSheet.jsx';
 import { EVENT_CATEGORIES, CAMPUS_VENUES } from '../../shared/campusConfig.js';
@@ -51,6 +52,10 @@ export default function ConnectTab({ createOpen, onCloseCreate, showToast }) {
 
   useEffect(() => {
     fetchEvents();
+    const socket = getSocket();
+    const onUpdated = () => fetchEvents();
+    socket.on('connect:updated', onUpdated);
+    return () => socket.off('connect:updated', onUpdated);
   }, [catFilter]);
 
   async function handleCreateEvent(e) {

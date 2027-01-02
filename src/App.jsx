@@ -5,6 +5,7 @@ import Header from './components/Header.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import AuthScreen from './components/AuthScreen.jsx';
 import SettingsSheet from './components/SettingsSheet.jsx';
+import AdminSheet from './components/AdminSheet.jsx';
 import Toast from './components/Toast.jsx';
 import ChatTab from './tabs/ChatTab.jsx';
 import CabTab from './tabs/CabTab.jsx';
@@ -21,8 +22,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('chat');
   const [inActiveChatRoom, setInActiveChatRoom] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [createModalTab, setCreateModalTab] = useState(null);
   const [toast, setToast] = useState(null);
+  const [badges, setBadges] = useState({ cab: 0, food: 0, connect: 0 });
+  const [installPrompt, setInstallPrompt] = useState(null);
 
   // Theme preference: light | dark | system (default light warm cream)
   const [theme, setTheme] = useState(() => localStorage.getItem('curfew_theme') || 'light');
@@ -72,18 +76,82 @@ export default function App() {
     })();
   }, [showToast]);
 
-  // Keep global curfew status synced via Socket.io when logged in
+  // Capture Chrome/Android PWA install prompt
+  useEffect(() => {
+    const handler = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  async function handleInstallPwa() {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    const res = await installPrompt.userChoice.catch(() => null);
+    if (res?.outcome === 'accepted') {
+      showToast('Curfew added to your home screen!', 'success');
+      setInstallPrompt(null);
+    }
+  }
+
+  const refreshBadges = useCallback(async () => {
+    try {
+      const b = await api('/badges');
+      setBadges((prev) => ({ ...prev, cab: b.cab || 0, food: b.food || 0 }));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Keep global curfew status + live Cab/Food/Connect notifications synced via Socket.io
   useEffect(() => {
     if (!user) return;
+    refreshBadges();
+
     const socket = getSocket();
     if (!socket.connected) socket.connect();
 
     const onStatus = (nextStatus) => setCurfew(nextStatus);
+    const onCabNotify = (data) => {
+      showToast(data.message || 'Cab update!', 'info');
+      refreshBadges();
+    };
+    const onFoodNotify = (data) => {
+      showToast(data.message || 'Snack stall update!', 'info');
+      refreshBadges();
+    };
+    const onConnectNotify = (data) => {
+      showToast(data.message || 'Event update from host!', 'info');
+      setBadges((prev) => ({ ...prev, connect: activeTab === 'connect' ? 0 : (prev.connect || 0) + 1 }));
+    };
+    const onCabOrFoodChange = () => refreshBadges();
+    const onAccountBanned = (data) => {
+      showToast(data?.message || 'Account suspended.', 'error');
+      disconnectSocket();
+      setUser(null);
+      setAlias(null);
+    };
+
     socket.on('curfew:status', onStatus);
+    socket.on('cab:notify', onCabNotify);
+    socket.on('food:notify', onFoodNotify);
+    socket.on('connect:notify', onConnectNotify);
+    socket.on('cab:updated', onCabOrFoodChange);
+    socket.on('food:updated', onCabOrFoodChange);
+    socket.on('account:banned', onAccountBanned);
+
     return () => {
       socket.off('curfew:status', onStatus);
+      socket.off('cab:notify', onCabNotify);
+      socket.off('food:notify', onFoodNotify);
+      socket.off('connect:notify', onConnectNotify);
+      socket.off('cab:updated', onCabOrFoodChange);
+      socket.off('food:updated', onCabOrFoodChange);
+      socket.off('account:banned', onAccountBanned);
     };
-  }, [user]);
+  }, [user, activeTab, refreshBadges, showToast]);
 
   function handleAuthenticated(res) {
     setUser(res.user);
@@ -179,15 +247,20 @@ export default function App() {
         {!inActiveChatRoom && (
           <BottomNav
             activeTab={activeTab}
-            onChangeTab={setActiveTab}
+            onChangeTab={(next) => {
+              setActiveTab(next);
+              if (next === 'connect') setBadges((prev) => ({ ...prev, connect: 0 }));
+            }}
             onPrimaryAction={() => setCreateModalTab(activeTab)}
             showFab={showFab}
+            badges={badges}
           />
         )}
 
         <SettingsSheet
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
+          user={user}
           alias={alias}
           onAliasUpdated={setAlias}
           theme={theme}
@@ -195,7 +268,16 @@ export default function App() {
           curfew={curfew}
           isDev={Boolean(authConfig?.isDev)}
           onCurfewUpdated={setCurfew}
+          onOpenAdmin={() => setAdminOpen(true)}
+          canInstallPwa={Boolean(installPrompt)}
+          onInstallPwa={handleInstallPwa}
           onLoggedOut={handleLoggedOut}
+          showToast={showToast}
+        />
+
+        <AdminSheet
+          open={adminOpen}
+          onClose={() => setAdminOpen(false)}
           showToast={showToast}
         />
       </div>

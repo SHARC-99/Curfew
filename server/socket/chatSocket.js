@@ -78,6 +78,19 @@ export function attachChatSocket(io, app) {
 
   app.set('evictUserFromRoom', evictUserFromRoom);
 
+  function disconnectUserGlobally(targetUserId) {
+    const sockets = userSockets.get(targetUserId);
+    if (!sockets) return;
+    for (const s of [...sockets]) {
+      s.emit('account:banned', {
+        message: 'Your account has been suspended for violating campus guidelines.',
+      });
+      s.disconnect(true);
+    }
+  }
+
+  app.set('disconnectUserGlobally', disconnectUserGlobally);
+
   // Socket Auth Middleware (reads HTTP-only curfew_session cookie)
   io.use(async (socket, next) => {
     try {
@@ -108,6 +121,10 @@ export function attachChatSocket(io, app) {
     const userId = socket.data.userId;
     if (!userSockets.has(userId)) userSockets.set(userId, new Set());
     userSockets.get(userId).add(socket);
+
+    // Join personal notification channel & campus-wide live feed channel
+    socket.join(`user:${userId}`);
+    socket.join('campus:live');
 
     socket.on('room:join', async ({ roomId }, ack) => {
       try {

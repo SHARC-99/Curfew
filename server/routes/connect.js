@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { query, queryOne } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
+import { rateLimitWrites } from '../middleware/rateLimit.js';
 
 const router = express.Router();
 
@@ -86,7 +87,7 @@ const createEventSchema = z.object({
   contactInfo: z.string().trim().max(80).optional().default(''),
 });
 
-router.post('/', requireAuth, async (req, res, next) => {
+router.post('/', requireAuth, rateLimitWrites(15, 60), async (req, res, next) => {
   try {
     const parsed = createEventSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -133,6 +134,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       [id, req.user.id, now]
     );
 
+    req.app.get('io')?.to('campus:live').emit('connect:updated', { eventId: id });
     res.status(201).json({ ok: true, id });
   } catch (err) {
     next(err);
@@ -155,6 +157,7 @@ router.post('/:id/rsvp', requireAuth, async (req, res, next) => {
         return res.status(400).json({ error: 'Hosts stay checked in to their own event.' });
       }
       await query('DELETE FROM event_rsvps WHERE event_id = $1 AND user_id = $2', [ev.id, req.user.id]);
+      req.app.get('io')?.to('campus:live').emit('connect:updated', { eventId: ev.id });
       return res.json({ isGoing: false });
     }
 
@@ -178,6 +181,7 @@ router.post('/:id/rsvp', requireAuth, async (req, res, next) => {
       [ev.id]
     );
 
+    req.app.get('io')?.to('campus:live').emit('connect:updated', { eventId: ev.id });
     res.json({
       isGoing: true,
       updates: updates.map((u) => ({ id: u.id, message: u.message, createdAt: u.created_at })),
@@ -212,6 +216,19 @@ router.post('/:id/updates', requireAuth, async (req, res, next) => {
       [id, ev.id, parsed.data.message, now]
     );
 
+    const io = req.app.get('io');
+    io?.to('campus:live').emit('connect:updated', { eventId: ev.id });
+    // Notify all RSVP'd attendees of the host's live venue/timing update
+    const attendees = await query('SELECT user_id FROM event_rsvps WHERE event_id = $1', [ev.id]);
+    for (const a of attendees) {
+      if (a.user_id !== req.user.id) {
+        io?.to(`user:${a.user_id}`).emit('connect:notify', {
+          eventId: ev.id,
+          message: `Update on "${ev.title}": ${parsed.data.message}`,
+        });
+      }
+    }
+
     res.status(201).json({ update: { id, message: parsed.data.message, createdAt: now } });
   } catch (err) {
     next(err);
@@ -228,6 +245,7 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     await query('DELETE FROM event_rsvps WHERE event_id = $1', [ev.id]);
     await query('DELETE FROM event_updates WHERE event_id = $1', [ev.id]);
     await query('DELETE FROM connect_events WHERE id = $1', [ev.id]);
+    req.app.get('io')?.to('campus:live').emit('connect:updated', { eventId: ev.id });
     res.json({ ok: true });
   } catch (err) {
     next(err);

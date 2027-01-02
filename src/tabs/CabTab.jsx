@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { getSocket } from '../lib/socket.js';
 import {
   formatDayAndTime,
   toLocalDateTimeInput,
@@ -66,6 +67,10 @@ export default function CabTab({ createOpen, onCloseCreate, showToast }) {
 
   useEffect(() => {
     fetchCabs();
+    const socket = getSocket();
+    const onUpdated = () => fetchCabs();
+    socket.on('cab:updated', onUpdated);
+    return () => socket.off('cab:updated', onUpdated);
   }, []);
 
   // Smart live time-buffer matcher whenever user edits route/time inside Create sheet

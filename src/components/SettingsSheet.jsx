@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Dices, Shield, LogOut, Trash2, Clock, Sparkles } from 'lucide-react';
+import { Dices, Shield, ShieldAlert, LogOut, Trash2, Clock, Sparkles, Download } from 'lucide-react';
 import ModalSheet from './ModalSheet.jsx';
 import { api } from '../lib/api.js';
 import { clearLocalContact } from '../lib/localContact.js';
@@ -7,6 +7,7 @@ import { clearLocalContact } from '../lib/localContact.js';
 export default function SettingsSheet({
   open,
   onClose,
+  user,
   alias,
   onAliasUpdated,
   theme,
@@ -14,6 +15,9 @@ export default function SettingsSheet({
   curfew,
   isDev,
   onCurfewUpdated,
+  onOpenAdmin,
+  canInstallPwa,
+  onInstallPwa,
   onLoggedOut,
   showToast,
 }) {
@@ -150,6 +154,37 @@ export default function SettingsSheet({
               })}
             </div>
           </div>
+        )}
+
+        {/* Admin Moderation Entry (visible ONLY to configured ADMIN_EMAILS) */}
+        {user?.role === 'admin' && (
+          <button
+            onClick={() => {
+              onClose?.();
+              onOpenAdmin?.();
+            }}
+            className="w-full rounded-2xl bg-[var(--rose-soft)] border border-[var(--rose)]/30 px-4 py-3.5 flex items-center justify-between text-xs font-extrabold text-[var(--rose)] cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4" />
+              Open Campus Moderation Console
+            </span>
+            <span>→</span>
+          </button>
+        )}
+
+        {/* PWA Home Screen Install Button */}
+        {canInstallPwa && (
+          <button
+            onClick={onInstallPwa}
+            className="w-full rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 px-4 py-3.5 flex items-center justify-between text-xs font-extrabold text-[var(--accent)] cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Download className="w-4 h-4" />
+              Install Curfew App on Phone
+            </span>
+            <span>Install</span>
+          </button>
         )}
 
         {/* Privacy & Trust Info */}

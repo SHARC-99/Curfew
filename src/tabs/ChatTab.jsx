@@ -101,6 +101,10 @@ export default function ChatTab({
 
   useEffect(() => {
     fetchRooms();
+    const socket = getSocket();
+    const onRoomsUpdated = () => fetchRooms();
+    socket.on('chat:rooms-updated', onRoomsUpdated);
+    return () => socket.off('chat:rooms-updated', onRoomsUpdated);
   }, [curfew?.isOpen]);
 
   // Socket.io real-time room lifecycle

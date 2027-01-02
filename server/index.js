@@ -15,6 +15,9 @@ import chatRoutes from './routes/chat.js';
 import cabRoutes from './routes/cab.js';
 import connectRoutes from './routes/connect.js';
 import foodRoutes from './routes/food.js';
+import adminRoutes from './routes/admin.js';
+import { requireAuth } from './middleware/auth.js';
+import { queryOne } from './db/index.js';
 import { attachChatSocket } from './socket/chatSocket.js';
 import { startCleanupScheduler } from './jobs/cleanup.js';
 
@@ -68,6 +71,34 @@ async function bootstrap() {
   app.use('/api/cab', cabRoutes);
   app.use('/api/connect', connectRoutes);
   app.use('/api/food', foodRoutes);
+  app.use('/api/admin', adminRoutes);
+
+  // Pending action badge counts for Cab & Food tabs
+  app.get('/api/badges', requireAuth, async (req, res, next) => {
+    try {
+      const uid = req.user.id;
+      const [cabPending, foodPending] = await Promise.all([
+        queryOne(
+          `SELECT COUNT(*) AS cnt FROM cab_requests cr
+           JOIN cab_cards c ON c.id = cr.cab_id
+           WHERE c.creator_id = $1 AND c.status = 'open' AND cr.status = 'pending'`,
+          [uid]
+        ),
+        queryOne(
+          `SELECT COUNT(*) AS cnt FROM food_orders fo
+           JOIN food_stalls fs ON fs.id = fo.stall_id
+           WHERE fs.seller_id = $1 AND fo.status = 'pending'`,
+          [uid]
+        ),
+      ]);
+      res.json({
+        cab: Number(cabPending?.cnt || 0),
+        food: Number(foodPending?.cnt || 0),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Serve production Vite build from the same server if dist/ exists (unified single-deploy ready!)
   if (fs.existsSync(distDir)) {

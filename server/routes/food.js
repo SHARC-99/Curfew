@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { query, queryOne } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
+import { rateLimitWrites } from '../middleware/rateLimit.js';
 
 const router = express.Router();
 
@@ -123,7 +124,7 @@ const createStallSchema = z.object({
 });
 
 // 1 Seller = 1 Active Night-Stall Card (NO room number stored or exposed)
-router.post('/stalls', requireAuth, async (req, res, next) => {
+router.post('/stalls', requireAuth, rateLimitWrites(15, 60), async (req, res, next) => {
   try {
     const parsed = createStallSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -166,6 +167,7 @@ router.post('/stalls', requireAuth, async (req, res, next) => {
       );
     }
 
+    req.app.get('io')?.to('campus:live').emit('food:updated', { stallId });
     res.status(201).json({ ok: true, id: stallId });
   } catch (err) {
     next(err);
@@ -199,6 +201,7 @@ router.patch('/stalls/:id/toggle', requireAuth, async (req, res, next) => {
       );
     }
 
+    req.app.get('io')?.to('campus:live').emit('food:updated', { stallId: stall.id });
     res.json({ ok: true, isOpen: nextOpen === 1 });
   } catch (err) {
     next(err);
@@ -218,6 +221,7 @@ router.patch('/stalls/:id/items/:itemId', requireAuth, async (req, res, next) =>
       req.params.itemId,
       stall.id,
     ]);
+    req.app.get('io')?.to('campus:live').emit('food:updated', { stallId: stall.id });
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -240,7 +244,7 @@ const orderSchema = z.object({
   note: z.string().trim().max(120).optional().default(''),
 });
 
-router.post('/stalls/:id/orders', requireAuth, async (req, res, next) => {
+router.post('/stalls/:id/orders', requireAuth, rateLimitWrites(20, 60), async (req, res, next) => {
   try {
     const stall = await queryOne('SELECT * FROM food_stalls WHERE id = $1', [req.params.id]);
     const nowIso = new Date().toISOString();
@@ -293,6 +297,13 @@ router.post('/stalls/:id/orders', requireAuth, async (req, res, next) => {
       ]
     );
 
+    const io = req.app.get('io');
+    io?.to('campus:live').emit('food:updated', { stallId: stall.id });
+    io?.to(`user:${stall.seller_id}`).emit('food:notify', {
+      type: 'order',
+      stallId: stall.id,
+      message: `New ₹${totalPrice} snack order from ${d.buyerName} (${d.buyerBlock})!`,
+    });
     res.status(201).json({ ok: true, totalPrice });
   } catch (err) {
     next(err);
@@ -323,6 +334,18 @@ router.post('/orders/:orderId/respond', requireAuth, async (req, res, next) => {
       await query(`UPDATE food_orders SET status = 'rejected', buyer_phone = NULL WHERE id = $1`, [order.id]);
     }
 
+    const io = req.app.get('io');
+    io?.to('campus:live').emit('food:updated', { stallId: stall.id });
+    io?.to(`user:${order.buyer_id}`).emit('food:notify', {
+      type: action,
+      stallId: stall.id,
+      message:
+        action === 'accept'
+          ? `${stall.stall_name} accepted your ₹${order.total_price} order! Phone unlocked.`
+          : action === 'complete'
+            ? `Order from ${stall.stall_name} marked done. Enjoy your snacks!`
+            : `${stall.stall_name} declined your snack order.`,
+    });
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -338,6 +361,7 @@ router.delete('/stalls/:id', requireAuth, async (req, res, next) => {
     await query('DELETE FROM food_items WHERE stall_id = $1', [stall.id]);
     await query(`UPDATE food_orders SET buyer_phone = NULL, status = 'completed' WHERE stall_id = $1`, [stall.id]);
     await query('DELETE FROM food_stalls WHERE id = $1', [stall.id]);
+    req.app.get('io')?.to('campus:live').emit('food:updated', { stallId: stall.id });
     res.json({ ok: true });
   } catch (err) {
     next(err);

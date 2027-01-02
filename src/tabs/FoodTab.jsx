@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { getSocket } from '../lib/socket.js';
 import { formatShortTime, buildWhatsAppLink } from '../lib/time.js';
 import { loadLocalContact, saveLocalContact } from '../lib/localContact.js';
 import ModalSheet from '../components/ModalSheet.jsx';
@@ -60,6 +61,10 @@ export default function FoodTab({ createOpen, onCloseCreate, showToast }) {
 
   useEffect(() => {
     fetchStalls();
+    const socket = getSocket();
+    const onUpdated = () => fetchStalls();
+    socket.on('food:updated', onUpdated);
+    return () => socket.off('food:updated', onUpdated);
   }, [blockFilter]);
 
   function updateQty(stallId, itemId, delta) {

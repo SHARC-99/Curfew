@@ -18,6 +18,10 @@ export const config = {
   brevoApiKey: process.env.BREVO_API_KEY || '',
   resendApiKey: process.env.RESEND_API_KEY || '',
   mailFrom: process.env.MAIL_FROM || 'Curfew <noreply@curfew.local>',
+  adminEmails: (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
 };
 
 // Dev-only mode override so you can preview both the Closed Moon Dial & Open Chat anytime

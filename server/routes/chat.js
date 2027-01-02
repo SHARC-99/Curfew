@@ -11,6 +11,7 @@ import {
   getActiveBan,
   formatBanMessage,
 } from '../middleware/auth.js';
+import { rateLimitWrites } from '../middleware/rateLimit.js';
 import { ROOM_CAPACITIES } from '../../shared/campusConfig.js';
 
 const router = express.Router();
@@ -111,7 +112,7 @@ const createRoomSchema = z.object({
   maxMembers: z.number().int().min(5).max(500).default(50),
 });
 
-router.post('/rooms', requireAuth, requireCurfewOpen, async (req, res, next) => {
+router.post('/rooms', requireAuth, requireCurfewOpen, rateLimitWrites(10, 60), async (req, res, next) => {
   try {
     const parsed = createRoomSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -142,6 +143,10 @@ router.post('/rooms', requireAuth, requireCurfewOpen, async (req, res, next) => 
       `INSERT INTO community_members (community_id, user_id, joined_at) VALUES ($1, $2, $3)`,
       [id, req.user.id, now]
     );
+
+    if (d.visibility === 'public') {
+      req.app.get('io')?.to('campus:live').emit('chat:rooms-updated');
+    }
 
     res.status(201).json({
       room: {
@@ -462,7 +467,7 @@ const reportSchema = z.object({
   reason: z.string().trim().min(2).max(200),
 });
 
-router.post('/report', requireAuth, async (req, res, next) => {
+router.post('/report', requireAuth, rateLimitWrites(10, 60), async (req, res, next) => {
   try {
     const parsed = reportSchema.safeParse(req.body);
     if (!parsed.success) {

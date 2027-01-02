@@ -19,8 +19,13 @@ import {
 } from '../utils/crypto.js';
 import { sendOtpEmail } from '../utils/mailer.js';
 import { requireAuth } from '../middleware/auth.js';
+import { consumeRateLimit } from '../middleware/rateLimit.js';
 
 const router = express.Router();
+
+function isConfiguredAdminHash(emailHash) {
+  return config.adminEmails.some((e) => hashCollegeEmail(e) === emailHash);
+}
 
 router.get('/config', (req, res) => {
   res.json({
@@ -50,6 +55,34 @@ router.post('/request-otp', async (req, res, next) => {
 
     // Never store raw email — hash immediately
     const emailHash = hashCollegeEmail(email);
+
+    // Rate limit 1: 60s resend cooldown per email (protects Brevo 300/day free quota)
+    const cooldown = await consumeRateLimit(`rl:otp:cd:${emailHash}`, 1, 60);
+    if (!cooldown.allowed) {
+      return res.status(429).json({
+        error: `Please wait ${cooldown.retryAfterSec}s before requesting another code.`,
+        retryAfter: cooldown.retryAfterSec,
+      });
+    }
+
+    // Rate limit 2: Max 5 OTPs per hour per email
+    const hourlyEmail = await consumeRateLimit(`rl:otp:hr:${emailHash}`, 5, 3600);
+    if (!hourlyEmail.allowed) {
+      return res.status(429).json({
+        error: 'Too many code requests for this email. Try again in an hour.',
+        retryAfter: hourlyEmail.retryAfterSec,
+      });
+    }
+
+    // Rate limit 3: Per-IP cap tuned for shared campus Wi-Fi NAT (30 / 15 min)
+    const ipCheck = await consumeRateLimit(`rl:otp:ip:${req.ip || 'unknown'}`, 30, 900);
+    if (!ipCheck.allowed) {
+      return res.status(429).json({
+        error: 'Too many login attempts from this network. Please wait a minute.',
+        retryAfter: ipCheck.retryAfterSec,
+      });
+    }
+
     const otp = generateOtpCode();
     await saveOtp(emailHash, otp);
 
@@ -57,6 +90,7 @@ router.post('/request-otp', async (req, res, next) => {
 
     res.json({
       ok: true,
+      cooldownSeconds: 60,
       message: `6-digit verification code sent to your campus inbox.`,
       ...(devCode ? { devOtp: devCode } : {}),
     });
@@ -95,15 +129,21 @@ router.post('/verify-otp', async (req, res, next) => {
       [emailHash]
     );
 
+    const shouldBeAdmin = isConfiguredAdminHash(emailHash);
+
     if (!user) {
       const id = randomUUID();
       const now = new Date().toISOString();
+      const role = shouldBeAdmin ? 'admin' : 'student';
       await query(
         `INSERT INTO users (id, email_hash, role, is_globally_banned, created_at)
-         VALUES ($1, $2, 'student', 0, $3)`,
-        [id, emailHash, now]
+         VALUES ($1, $2, $3, 0, $4)`,
+        [id, emailHash, role, now]
       );
-      user = { id, role: 'student', is_globally_banned: 0, created_at: now };
+      user = { id, role, is_globally_banned: 0, created_at: now };
+    } else if (shouldBeAdmin && user.role !== 'admin') {
+      await query(`UPDATE users SET role = 'admin' WHERE id = $1`, [user.id]);
+      user.role = 'admin';
     }
 
     if (Number(user.is_globally_banned) === 1) {

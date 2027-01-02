@@ -8,7 +8,13 @@ const TABS = [
   { id: 'food', label: 'Food', icon: UtensilsCrossed },
 ];
 
-export default function BottomNav({ activeTab, onChangeTab, onPrimaryAction, showFab = true }) {
+export default function BottomNav({
+  activeTab,
+  onChangeTab,
+  onPrimaryAction,
+  showFab = true,
+  badges = {},
+}) {
   const fabLabels = {
     chat: 'New Room',
     cab: 'Post Cab',
@@ -36,11 +42,12 @@ export default function BottomNav({ activeTab, onChangeTab, onPrimaryAction, sho
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;
+            const badgeCount = badges[t.id] || 0;
             return (
               <button
                 key={t.id}
                 onClick={() => onChangeTab(t.id)}
-                className={`flex flex-col items-center justify-center gap-1 py-2 rounded-[18px] transition-all cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 py-2 rounded-[18px] transition-all cursor-pointer ${
                   active
                     ? 'bg-[var(--ink)] text-[var(--bg)] shadow-xs'
                     : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -48,6 +55,11 @@ export default function BottomNav({ activeTab, onChangeTab, onPrimaryAction, sho
               >
                 <Icon className={`w-[19px] h-[19px] ${active ? 'stroke-[2.3]' : 'stroke-[1.9]'}`} />
                 <span className="text-[11px] font-bold leading-none">{t.label}</span>
+                {badgeCount > 0 && (
+                  <span className="absolute top-1.5 right-3.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--rose)] text-white text-[10px] font-extrabold flex items-center justify-center leading-none shadow-xs">
+                    {badgeCount > 9 ? '9+' : badgeCount}
+                  </span>
+                )}
               </button>
             );
           })}

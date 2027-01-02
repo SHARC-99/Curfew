@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Moon, ShieldCheck, ArrowRight, Sparkles, MailCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Moon, ShieldCheck, ArrowRight, Sparkles, MailCheck, RotateCw } from 'lucide-react';
 import { api } from '../lib/api.js';
 
 export default function AuthScreen({ authConfig, onAuthenticated, showToast }) {
@@ -7,12 +7,19 @@ export default function AuthScreen({ authConfig, onAuthenticated, showToast }) {
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [devOtp, setDevOtp] = useState(null);
+  const [cooldown, setCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
 
   const domain = authConfig?.allowedEmailDomain || '@muj.manipal.edu';
 
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
   async function handleRequestOtp(e) {
-    e.preventDefault();
+    e?.preventDefault();
     setLoading(true);
     try {
       const res = await api('/auth/request-otp', {
@@ -20,9 +27,11 @@ export default function AuthScreen({ authConfig, onAuthenticated, showToast }) {
         body: { email },
       });
       setDevOtp(res.devOtp || null);
+      setCooldown(res.cooldownSeconds || 60);
       setStep('otp');
       showToast('6-digit code sent! Check your campus inbox.', 'success');
     } catch (err) {
+      if (err.data?.retryAfter) setCooldown(err.data.retryAfter);
       showToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -161,16 +170,27 @@ export default function AuthScreen({ authConfig, onAuthenticated, showToast }) {
                 <span>{loading ? 'Verifying...' : 'Enter Curfew'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setStep('email');
-                  setOtp('');
-                }}
-                className="w-full text-center text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] py-1 cursor-pointer"
-              >
-                Use a different college email
-              </button>
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('email');
+                    setOtp('');
+                  }}
+                  className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] py-1 cursor-pointer"
+                >
+                  Change email
+                </button>
+                <button
+                  type="button"
+                  disabled={cooldown > 0 || loading}
+                  onClick={handleRequestOtp}
+                  className="text-xs font-bold text-[var(--accent)] disabled:text-[var(--muted)] flex items-center gap-1 py-1 cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
+                </button>
+              </div>
             </form>
           )}
         </div>
