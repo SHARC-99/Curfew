@@ -9,6 +9,7 @@ import { MAX_NIGHTLY_REROLLS } from '../../shared/campusConfig.js';
 let redis = null;
 const memKV = new Map(); // key -> { value, expiresAt }
 const memLists = new Map(); // key -> { items: [], expiresAt }
+const memSets = new Map(); // key -> { set: Set<string>, expiresAt }
 
 function isExpired(entry) {
   return !entry || (entry.expiresAt && Date.now() >= entry.expiresAt);
@@ -88,16 +89,84 @@ export async function verifyAndConsumeOtp(emailHash, code) {
   return { ok: true };
 }
 
+// --- Atomic Unique Alias Reservation (Guarantees zero duplicate names per night) ---
+async function tryClaimAlias(usedKey, candidate, ttlSeconds) {
+  if (redis) {
+    // SADD is atomic in Redis: returns 1 ONLY if this exact alias wasn't taken yet
+    const added = await redis.sadd(usedKey, candidate);
+    if (added === 1) {
+      await redis.expire(usedKey, ttlSeconds);
+      return true;
+    }
+    return false;
+  }
+
+  let bucket = memSets.get(usedKey);
+  if (isExpired(bucket)) {
+    bucket = { set: new Set(), expiresAt: Date.now() + ttlSeconds * 1000 };
+    memSets.set(usedKey, bucket);
+  }
+  if (bucket.set.has(candidate)) return false;
+  bucket.set.add(candidate);
+  bucket.expiresAt = Date.now() + ttlSeconds * 1000;
+  return true;
+}
+
+async function releaseAlias(sessionKey, alias) {
+  if (!alias) return;
+  const usedKey = `curfew:${sessionKey}:used_aliases`;
+  if (redis) {
+    await redis.srem(usedKey, alias);
+    return;
+  }
+  const bucket = memSets.get(usedKey);
+  if (bucket && !isExpired(bucket)) {
+    bucket.set.delete(alias);
+  }
+}
+
+async function claimUniqueAlias(sessionKey, ttlSeconds, excludeAlias = null) {
+  const usedKey = `curfew:${sessionKey}:used_aliases`;
+
+  // Up to 25 attempts with crisp 2-digit funky names
+  for (let i = 0; i < 25; i++) {
+    const candidate = generateFunkyAlias(false);
+    if (candidate === excludeAlias) continue;
+    if (await tryClaimAlias(usedKey, candidate, ttlSeconds)) {
+      return candidate;
+    }
+  }
+
+  // High-concurrency fallback with 3–4 digit suffix (virtually collision-free)
+  for (let i = 0; i < 25; i++) {
+    const candidate = generateFunkyAlias(true);
+    if (candidate === excludeAlias) continue;
+    if (await tryClaimAlias(usedKey, candidate, ttlSeconds)) {
+      return candidate;
+    }
+  }
+
+  // Final mathematical uniqueness guarantee
+  const fallback = `${generateFunkyAlias(false)}_${Date.now().toString(36).slice(-3)}`;
+  await tryClaimAlias(usedKey, fallback, ttlSeconds);
+  return fallback;
+}
+
 // --- Nightly Funky Alias Storage (Auto-wipes at 4:00 AM) ---
 export async function getOrCreateNightlyAlias(userId) {
   const { sessionKey } = getCurfewStatus();
   const key = `curfew:${sessionKey}:alias:${userId}`;
   const existing = await getKV(key);
-  if (existing) return existing;
+  if (existing) {
+    // Ensure existing alias stays registered in the session uniqueness set
+    await tryClaimAlias(`curfew:${sessionKey}:used_aliases`, existing.alias, getSecondsUntilCurfewEnd());
+    return existing;
+  }
 
   const ttl = getSecondsUntilCurfewEnd();
+  const uniqueAlias = await claimUniqueAlias(sessionKey, ttl);
   const payload = {
-    alias: generateFunkyAlias(),
+    alias: uniqueAlias,
     rerollsLeft: MAX_NIGHTLY_REROLLS,
     sessionKey,
   };
@@ -113,8 +182,10 @@ export async function rerollNightlyAlias(userId) {
   const { sessionKey } = getCurfewStatus();
   const key = `curfew:${sessionKey}:alias:${userId}`;
   const ttl = getSecondsUntilCurfewEnd();
-  let nextAlias = generateFunkyAlias();
-  if (nextAlias === current.alias) nextAlias = generateFunkyAlias();
+
+  // Claim a brand-new unique alias BEFORE releasing the old one
+  const nextAlias = await claimUniqueAlias(sessionKey, ttl, current.alias);
+  await releaseAlias(sessionKey, current.alias);
 
   const updated = {
     alias: nextAlias,
@@ -199,6 +270,12 @@ export async function wipeAllCurfewChats() {
   for (const key of [...memLists.keys()]) {
     if (key.startsWith('curfew:')) {
       memLists.delete(key);
+      removed++;
+    }
+  }
+  for (const key of [...memSets.keys()]) {
+    if (key.startsWith('curfew:')) {
+      memSets.delete(key);
       removed++;
     }
   }

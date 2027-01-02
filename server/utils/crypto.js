@@ -27,10 +27,10 @@ export function generateRoomCode() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
-export function generateFunkyAlias() {
+export function generateFunkyAlias(wideSuffix = false) {
   const adj = FUNKY_ADJECTIVES[crypto.randomInt(0, FUNKY_ADJECTIVES.length)];
   const noun = FUNKY_NOUNS[crypto.randomInt(0, FUNKY_NOUNS.length)];
-  const num = crypto.randomInt(10, 99);
+  const num = wideSuffix ? crypto.randomInt(100, 9999) : crypto.randomInt(10, 99);
   return `${adj}.${noun}${num}`;
 }
 

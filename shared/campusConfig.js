@@ -95,6 +95,16 @@ export const FUNKY_ADJECTIVES = [
   'minty',
   'toasty',
   'wobbly',
+  'quirky',
+  'lucky',
+  'bubbly',
+  'nimble',
+  'peppy',
+  'sunny',
+  'dreamy',
+  'feisty',
+  'snazzy',
+  'mellow',
 ];
 
 export const FUNKY_NOUNS = [
@@ -118,6 +128,16 @@ export const FUNKY_NOUNS = [
   'pickle',
   'badger',
   'donut',
+  'alpaca',
+  'pastry',
+  'parrot',
+  'nachos',
+  'ferret',
+  'boba',
+  'gecko',
+  'pretzel',
+  'taco',
+  'lemur',
 ];
 
 export const MAX_NIGHTLY_REROLLS = 3;
