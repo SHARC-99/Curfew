@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "description": "Minimalist, playful college web app for timed ephemeral anonymous chat, cab pooling, campus events, and late-night snacks.",
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,magenta \"node --watch server/index.js\" \"vite\"",
